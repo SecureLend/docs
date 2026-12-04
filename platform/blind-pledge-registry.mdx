@@ -156,7 +156,7 @@ What's true today: zero plaintext supplier, debtor, invoice number, amount, B/L,
 
 What that guarantee rests on today: a single HMAC key (the "pepper") read from an environment variable on the API's ECS task, sourced from AWS Secrets Manager in SecureLend's own AWS account under SecureLend's own operator IAM principals. That is **operator-held**, not operator-blind. SecureLend itself, as the holder of that key, can compute the same tokens for any invoice it chooses to test — so while a stolen database dump is safe, SecureLend as an operator is not cryptographically prevented from probing the registry with candidate invoices the way an outside attacker is.
 
-Roadmap, not yet shipped: moving to **operator-blind neutral custody**, where even SecureLend cannot test candidate invoices or correlate a registration back to a tenant, using either an attested enclave holding the key or an independent third-party key custodian. Until that ships, do not read this page as claiming neutral custody is live — the honest current state is single-operator HMAC, safe against external attackers and database theft, not yet safe against the operator itself as a potential oracle.
+Roadmap (work in progress, not yet shipped): our goal is to place the registry under the neutral non-profit **UnderwritingBench** entity paired with decentralized / operator-blind custody (such as independent-custodian OPRF evaluation), so neither SecureLend nor any participating lender holds unilateral control or can probe the registry. Until that ships, do not read this page as claiming neutral custody is live — the honest current state is single-operator HMAC, safe against external attackers and database theft, not yet safe against the operator itself as a potential oracle.
 
 ## Testing
 
