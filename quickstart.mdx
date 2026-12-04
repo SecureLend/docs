@@ -1,21 +1,46 @@
 ---
 title: Quickstart
-description: Install @securelend/sdk 0.1.0-beta.5 and call compareBusinessLoans.
+description: Call the Lender Underwriting MCP or REST first; the published @securelend/sdk is a separate, consumer-marketplace product.
 ---
 
-This page is the published TypeScript client for the consumer marketplace at `https://mcp.securelend.ai/mcp`. Underwriting is the [Lender MCP](/mcp/lender).
-
-`npm install @securelend/sdk` resolves to `0.1.0-beta.5` on the npm registry. That is the package these snippets use. The SecureLend/sdk git branch is ahead of that tarball. See [SDK overview](/sdk/overview).
+SecureLend, Inc. is a US (Delaware) company. This page leads with the lender underwriting surface. The consumer marketplace client is a different product, covered separately below.
 
 There is no public price. [Start a 7-day trial](https://securelend.ai/login?trial=1) or [talk to us](https://securelend.ai/contact).
 
-## Install
+## Lender underwriting: MCP or REST
+
+The lender server is `https://mcp.securelend.ai/v1/lender/mcp`. Full tool list, auth, and the double opt-in blind registry: [Lender MCP](/mcp/lender). There is no published npm or PyPI SDK for this surface as of this check — call it directly over MCP JSON-RPC or REST.
+
+Every method requires a bearer: a chat key minted once in Settings, or OAuth with PKCE for ChatGPT, Claude, or a self-registered public client (`POST /oauth/register`, documented on [Lender MCP](/mcp/lender)).
+
+```bash
+curl -sS -X POST https://mcp.securelend.ai/v1/lender/mcp \
+  -H "authorization: Bearer slm_..." \
+  -H "content-type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"resolve_listed_company","arguments":{"query":"a public ticker or legal name","asOf":"2026-12-04"}}}'
+```
+
+A POST with no bearer, or an invalid one, to any method — including `tools/list` — is `401 {"error":"unauthenticated"}` with a `WWW-Authenticate` header, confirmed live and detailed on [Lender MCP](/mcp/lender).
+
+The blind anti-fraud invoice registry (`register_financed_invoice`, `check_invoice_financed`, `release_financed_invoice`, and the double opt-in info-request tools) has both a REST and an MCP surface — see [Blind Pledge Registry](/platform/blind-pledge-registry) for the full endpoint list, token kinds, and a REST quickstart:
+
+```bash
+curl -sS -X POST https://api.securelend.ai/v1/registry/invoices/check \
+  -H "authorization: Bearer slm_..." -H "content-type: application/json" \
+  -d '{"supplier":"Fiktiv Exporter GmbH","debtor":"Fiktiv Buyer AG","invoiceNumber":"TEST-0001","amount":12345,"currency":"EUR"}'
+```
+
+No tool in either surface approves a loan on its own; `record_credit_decision`, `close_case_to_loan`, `bind_funding_buyer`, and `sign_funding_batch` each require a signed-in, named approver and `confirmed: true`.
+
+## Consumer marketplace SDK (separate product)
+
+`@securelend/sdk` on npm is a different product: a published TypeScript client for the **consumer marketplace** at `https://mcp.securelend.ai/mcp`, which compares consumer and small-business financing. It is not the underwriting server above, and it has no lending tools — do not use it for underwriting work.
+
+`npm install @securelend/sdk` resolves to `0.1.0-beta.5` on the npm registry. That is the package this section's snippet uses. The SecureLend/sdk git branch is ahead of that tarball. See [SDK overview](/sdk/overview).
 
 ```bash
 npm install @securelend/sdk
 ```
-
-## Compare business loans
 
 `compareBusinessLoans` takes `loanAmount` and `purpose`. `annualRevenue`, `industry`, and `state` are optional. The type has no `creditScore` field. The client does not require an `apiKey`.
 

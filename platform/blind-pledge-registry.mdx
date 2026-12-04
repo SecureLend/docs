@@ -1,0 +1,175 @@
+---
+title: Blind Pledge Registry
+---
+
+A cross-lender anti-fraud check: did another lender already finance this invoice or shipment? It answers without either lender seeing the other's supplier, debtor, invoice number, amount, or identity.
+
+Checked on 4 December 2026 against `orgtom78/securelend-platform` at `packages/domain/src/invoice-registry.mjs` (tokens and matching), `packages/domain/src/registry-info-request.mjs` (info requests), `apps/api/src/routes/registry.mjs` (REST), and `packages/domain/src/lender-mcp-tools.mjs` (MCP tools), plus a live unauthenticated probe of `https://api.securelend.ai/v1/registry/invoices/check`, which returns `401 {"error":"unauthenticated"}` (confirmed below). No registration or check was actually performed against production for this page.
+
+## What it stores
+
+A keyed `HMAC-SHA256(pepper, payload)` token per match kind, lowercase hex, plus a blinded registrar hash for who registered it. Never supplier, debtor, invoice number, amount, B/L or container numbers, or plaintext of who registered the invoice. See [Pepper custody & neutrality](#pepper-custody-and-neutrality) below for exactly what that guarantee rests on today.
+
+| Prefix | Catches |
+| --- | --- |
+| `invtok_` | The same invoice. |
+| `invpair_` | The same invoice with a changed amount. |
+| `invdebtor_` | The same invoice under another supplier name. |
+| `invtwin_` | A renumbered copy (same supplier, debtor, date, amount). |
+| `invpo_` | A second invoice on one purchase order. |
+| `invfile_` | The same file, by SHA-256. |
+| `invbl_` / `invawb_` / `invcmr_` | The same bill of lading, air waybill, or CMR. |
+| `invctr_` | The same container number. |
+| `reghash_` | Who registered it, blinded. Never returned to a caller. |
+
+## Auth
+
+- Human only; a worker machine-to-machine token gets `403`.
+- A desk session or Cognito JWT on every route. A settings key (`slm_...`) also works on register, check, batch, and delete — minted at `https://securelend.ai/registry` — but the info-request routes need a desk session or JWT; a settings key gets `401` there.
+- The tenant comes from the token. A request body cannot pick a tenant.
+- Rate limits per tenant: 120 requests a minute on register, check, batch, and delete; 30 a minute on creating info requests.
+- If the tokenization key is not configured for an environment, every route fails closed with `503 registry_pepper_required`, confirmed live above.
+
+## REST endpoints
+
+Base URL: `https://api.securelend.ai`. Every `/invoices` route has a `/pledges` alias that behaves the same.
+
+| Method | Path | Does |
+| --- | --- | --- |
+| POST | `/v1/registry/invoices/check` | Checks one invoice. Stores nothing. |
+| POST | `/v1/registry/invoices` | Registers one financed invoice. |
+| POST | `/v1/registry/invoices/batch` | Checks up to 500 invoices. Stores nothing. |
+| DELETE | `/v1/registry/invoices/{token}` | Releases your own registration. |
+| POST | `/v1/registry/pledges/{token}/info-request` | Double opt-in: asks the registrant to share contact details. |
+| GET | `/v1/registry/pledges/info-requests?role=registrant\|requestor` | Lists requests you received (default) or sent. |
+| GET | `/v1/registry/pledges/info-requests/{id}` | Reads one request. Registrant or requestor only. |
+| POST | `/v1/registry/pledges/info-requests/{id}/respond` | Registrant accepts or declines. |
+| DELETE | `/v1/registry/pledges/info-requests/{id}` | Requestor withdraws a pending request. |
+
+```
+curl -sS -i -X POST https://api.securelend.ai/v1/registry/invoices/check \
+  -H "content-type: application/json" -d '{}'
+```
+
+```
+HTTP/2 401
+{"error":"unauthenticated"}
+```
+
+### Input to check and register
+
+Send JSON, `multipart/form-data` with an invoice file, or a `caseId` and `purchaseId` from Book.
+
+| Field | Aliases | Notes |
+| --- | --- | --- |
+| `supplier` | `vendor_name`, `vendor`, `seller` | Required unless `token` is sent to check. |
+| `debtor` | `accountDebtor`, `bill_to`, `customer` | Required. |
+| `invoiceNumber` | `invoice_number`, `number` | Required. |
+| `amount` | `total_amount`, `faceValue`, `face_value`, `face` | Required. Major units, for example `42000.50`. |
+| `currency` | | Required. ISO 4217. |
+| `invoiceDate` | `invoice_date`, `date` | Optional. `YYYY-MM-DD`. Enables the economic twin check. |
+| `poNumber` | `po_number`, `purchaseOrder`, `bolNumber`, `bol_number` | Optional. Enables the duplicate PO check. |
+| `blNumber` | | Optional. B/L, AWB, or CMR number. |
+| `docType` | | `bill_of_lading` (default), `air_waybill`, or `cmr`. Picks the token kind for `blNumber`. |
+| `containerNumbers` | | Optional array of container numbers. |
+| `fileSha256` | | Optional. Or send the file itself. |
+| `token` | | Check only. An `invtok_...` token from an earlier response. |
+
+Normalization happens before hashing, so `ALPINE SUPPLIER, GMBH` matches `Alpine Supplier GmbH`, and `Invoice: 000900` matches `900`:
+
+- Party names: case, punctuation, and spacing are ignored.
+- Invoice numbers are uppercased. A leading `INVOICE`, `INV NO`, `INV. NO.`, or `RECHNUNG` prefix is removed, then non-alphanumeric characters are removed, then leading zeros are dropped (`ZUG-0900` becomes `ZUG900`). A bare `INV` prefix is kept: `INV #900` becomes `INV900`.
+- B/L, AWB, CMR, and container numbers are uppercased, and non-alphanumeric characters are removed.
+
+A multipart upload runs document extraction on the file; form fields override extracted values. A tampered PDF returns `422 tamper_hold`. With `caseId`, the purchase named by `purchaseId` is used, or the first purchase if `purchaseId` is omitted. An unknown `caseId` or a `purchaseId` not on the case returns `404 not_found`.
+
+### Match kinds
+
+Check returns the first hit in this order:
+
+1. `exact`
+2. `altered_amount`
+3. `same_debtor_invoice`
+4. `duplicate_po`
+5. `economic_twin`
+6. `file`
+7. `duplicate_bl`, `duplicate_awb`, `duplicate_cmr`, or `duplicate_container` — only when another lender holds the shipment; one lender may invoice one shipment several times.
+8. `none`
+
+Batch also returns `invalid` for a row it cannot read, with an `error`.
+
+### Responses
+
+Check, `200`:
+
+```json
+{ "financed": true, "matchKind": "exact", "ownRegistration": false, "token": "invtok_..." }
+```
+
+Register, `201`. Registering your own exact invoice again is idempotent:
+
+```json
+{ "token": "invtok_...", "status": "financed", "financed": true, "conflict": false, "ownRegistration": true, "registeredDay": "2026-12-04" }
+```
+
+If another lender holds a match, or you hold a non-exact match, register returns `409`:
+
+```json
+{ "error": "invoice_already_financed", "conflict": true, "financed": true, "matchKind": "altered_amount", "ownRegistration": false, "token": "invtok_..." }
+```
+
+Batch, `200`. Send `{ "invoices": [...] }`; each result has `{ index, financed, matchKind, ownRegistration, token }`. More than 500 rows is `400 batch_limit`.
+
+Delete returns `200` for your own token, `403 registry_forbidden` for another lender's token, `404 not_found` for an unknown token.
+
+### Double opt-in info requests
+
+A lender who hits someone else's pledge can ask that lender to share contact details. Nothing is shared until the registrant explicitly accepts, and the requestor's own pledge token (and who registered it) is never revealed to them in the process.
+
+- Create: `POST /v1/registry/pledges/{invtok_...}/info-request` with `{ "requestorContact": { "name", "email" }, "requestedInfo": "...", "ttlDays": 7 }`. Only `name` and `email` are stored. `requestedInfo` is at most 1,000 characters. Default TTL is 7 days. You cannot ask about your own pledge. A registrant can have at most 25 pending requests (`429` once reached).
+- The registrant gets an in-app notification and an email with a link to `/registry/respond?id=...`, naming the requestor and their email — no invoice or pledge details.
+- Respond: `{ "response": "accept" | "decline", "releaseName", "releaseCompany", "releaseEmail", "releasePhone", "approvedInfo?", "contact?" }`. `contact` holds the registrant's own name/company/email/phone; only the fields set `true` release. Accept needs at least one released field. Only the registrant can respond (`403 registry_forbidden` otherwise). A request that is no longer pending returns `409`; an expired one becomes `expired`.
+- States: `pending`, `accepted`, `declined`, `withdrawn`, `expired`. Released values are returned only after `accepted`.
+
+## MCP tools
+
+Lender MCP: `POST https://mcp.securelend.ai/v1/lender/mcp`. The same settings key works, or OAuth — see [Lender MCP](/mcp/lender).
+
+| Tool | REST call | Inputs |
+| --- | --- | --- |
+| `check_invoice_financed` | `POST /v1/registry/invoices/check` | `supplier`, `debtor`, `invoiceNumber`, `amount`, `currency`, or `token` |
+| `register_financed_invoice` | `POST /v1/registry/invoices` | the same, or `caseId` (and `purchaseId`) |
+| `release_financed_invoice` | `DELETE /v1/registry/invoices/{token}` | `token`, `caseId`, or the same invoice fields |
+| `request_pledge_info` | `POST /v1/registry/pledges/{token}/info-request` | `pledgeToken`, `requestorContact`, `requestedInfo`, optional `ttlDays` |
+| `list_pledge_info_requests` | `GET /v1/registry/pledges/info-requests?role=...` | optional `role`, `state` |
+| `respond_to_pledge_info_request` | `POST /v1/registry/pledges/info-requests/{id}/respond` | `id`, `response`, release flags or `approvedInfo`, `contact` |
+
+The MCP tools do not take `blNumber`, `docType`, `containerNumbers`, `invoiceDate`, or `poNumber` — their input schemas reject unknown fields. Shipment duplicate checks and batch screening remain REST only; the three info-request tools cover the full double opt-in flow on MCP too, with the same human-only gate and state machine as the REST routes above.
+
+## Storage
+
+Postgres table `invoice_registry`, one row per registration keyed by `token`, with the other tokens as indexed columns. Register claims all tokens atomically under a lock, so a second lender racing for the same shipment still gets `invoice_already_financed`. Release deletes the row, scoped by the registrar hash.
+
+## Pepper custody & neutrality
+
+What's true today: zero plaintext supplier, debtor, invoice number, amount, B/L, container number, or lender identity is ever stored — only keyed HMAC-SHA256 tokens and a blinded registrar hash. That makes the registry safe against a database dump: an attacker who steals every row still cannot recover an invoice or learn who registered it, because the hash is keyed and the key is not in the dump.
+
+What that guarantee rests on today: a single HMAC key (the "pepper") read from an environment variable on the API's ECS task, sourced from AWS Secrets Manager in SecureLend's own AWS account under SecureLend's own operator IAM principals. That is **operator-held**, not operator-blind. SecureLend itself, as the holder of that key, can compute the same tokens for any invoice it chooses to test — so while a stolen database dump is safe, SecureLend as an operator is not cryptographically prevented from probing the registry with candidate invoices the way an outside attacker is.
+
+Roadmap, not yet shipped: moving to **operator-blind neutral custody**, where even SecureLend cannot test candidate invoices or correlate a registration back to a tenant, using either an attested enclave holding the key or an independent third-party key custodian. Until that ships, do not read this page as claiming neutral custody is live — the honest current state is single-operator HMAC, safe against external attackers and database theft, not yet safe against the operator itself as a potential oracle.
+
+## Testing
+
+Use synthetic data only, such as a `TEST-` invoice prefix. Release what you register:
+
+```bash
+curl -s -X POST https://api.securelend.ai/v1/registry/invoices/check \
+  -H "Authorization: Bearer ***" -H "content-type: application/json" \
+  -d '{"supplier":"Fiktiv Exporter GmbH","debtor":"Fiktiv Buyer AG","invoiceNumber":"TEST-0001","amount":12345,"currency":"EUR"}'
+```
+
+## Not tested
+
+- No invoice was actually registered, checked, or released against production for this page; the live probe above only confirmed the endpoint exists and requires auth.
+- The info-request email and notification flow was not triggered.
+- Pepper custody is described from source and from AWS account structure as understood at the time of writing, not from an independent security audit.
