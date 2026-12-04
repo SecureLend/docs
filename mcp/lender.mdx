@@ -1,6 +1,6 @@
 ---
 title: Lender MCP
-description: Underwriting MCP at mcp.securelend.ai/v1/lender/mcp. OAuth 2.0 with PKCE or a chat key. Every method requires a bearer. 37 tools, including a blind anti-fraud invoice registry and double opt-in info requests.
+description: Underwriting MCP at mcp.securelend.ai/v1/lender/mcp. OAuth 2.0 with PKCE or a chat key. Every method requires a bearer. 40 tools, including a blind anti-fraud invoice registry and double opt-in info requests.
 ---
 
 SecureLend, Inc. is a US (Delaware) company. The public site lists 8 The Green, Dover, DE 19901. This page is the underwriting MCP for business clients.
@@ -27,7 +27,7 @@ cache-control: no-store
 {"error":"unauthenticated"}
 ```
 
-- **The tool list grew from 11 to 37** (plus one tool, `submit_feedback`, that `tools/list` only returns for a signed-in tenant with the learning ledger on — so an authenticated caller may see 38). The 11 originally documented here are still present, two under new names (`run_file` is now `walk_credit_file`; `run_pack` is now `score_case_against_pack`). The 26 added tools cover a blind anti-fraud invoice registry, double opt-in registry info requests, originator/Book/Underwrite queues, term sheet staging, the full decision-to-funding path, and external case sharing.
+- **The tool list grew from 11 to 40** (plus one tool, `submit_feedback`, that `tools/list` only returns for a signed-in tenant with the learning ledger on — so an authenticated caller may see 41). The 11 originally documented here are still present, two under new names (`run_file` is now `walk_credit_file`; `run_pack` is now `score_case_against_pack`). The 29 added tools cover a blind anti-fraud invoice registry, double opt-in registry info requests, originator/Book/Underwrite queues, term sheet staging, the full decision-to-funding path, and external case sharing. Counted directly from `packages/domain/src/lender-mcp-tools.mjs`'s `LENDER_MCP_TOOLS` array (41 entries total, 40 excluding `submit_feedback`) against this page's own tool list below, which lists every one of the 40.
 - The two tools that could be called before a sign-in (`start_underwriting_package`, `read_package`) are unchanged in that respect at the tool-dispatch layer, but a POST to `/v1/lender/mcp` with no bearer at all is now rejected before dispatch even reaches that check (see the 401 above). Calling either tool anonymously therefore requires whatever no-login path the client already has a token for; this page does not re-test that path and makes no claim about which tokens qualify.
 
 ## OAuth 2.0 with PKCE, or a chat key
@@ -49,6 +49,7 @@ Observed fields:
 - Issuer: `https://mcp.securelend.ai`
 - Authorize: `https://mcp.securelend.ai/oauth/authorize`
 - Token: `https://mcp.securelend.ai/oauth/token`
+- Registration: `https://mcp.securelend.ai/oauth/register` (confirmed live; see below)
 - Response type: `code`
 - Grant: `authorization_code`, plus `refresh_token` with no client secret
 - Code challenge method: `S256` (PKCE)
@@ -60,7 +61,23 @@ Observed fields:
 | chatgpt | `https://chatgpt.com/connector_platform_oauth_redirect` |
 | claude | `https://claude.ai/api/mcp/auth_callback` and `https://claude.com/api/mcp/auth_callback` |
 
-Other clients `POST /oauth/register` (public clients only, no client secret). Revoke a sign-in from Settings; the chat key stays until a new one is created.
+Other clients self-register with `POST /oauth/register`, from `packages/los/src/lender-oauth.mjs` (`parseClientRegistration`) and `apps/api/src/server.mjs`. Public clients only (no client secret), rate limited per IP:
+
+```
+curl -sS -X POST https://mcp.securelend.ai/oauth/register \
+  -H "content-type: application/json" \
+  -d '{"redirect_uris":["https://client.example/callback"],"token_endpoint_auth_method":"none","scope":"lender"}'
+```
+
+- `redirect_uris` is required: 1-8 URIs, each https, or http on loopback only (`127.0.0.1`/`localhost`/`[::1]`). A wildcard host or any other scheme is `400 invalid_redirect_uri`.
+- `token_endpoint_auth_method` must be omitted or exactly `"none"` — anything else, or a `client_secret`, is `400 invalid_client_metadata`.
+- `grant_types` defaults to `["authorization_code","refresh_token"]` if omitted; any value must be one of those two and must include `authorization_code`.
+- `response_types` defaults to `["code"]`; any other value is rejected.
+- `code_challenge_methods_supported` (or `code_challenge_method`) defaults to `S256`; any other value is rejected.
+- `scope` defaults to and must equal `lender`.
+- `client_name` is optional, free text, capped at 120 characters.
+
+A `201` response returns `client_id`, `client_id_issued_at`, `client_name`, the accepted `redirect_uris`, `token_endpoint_auth_method: "none"`, `grant_types`, `response_types`, `scope`, and `code_challenge_methods_supported` — no client secret. Revoke a sign-in from Settings; the chat key stays until a new one is created.
 
 An OAuth login was not completed for this check, so this page does not claim which individual `tools/call` names succeed or fail beyond the server-level 401 above.
 
@@ -88,7 +105,7 @@ Wording below follows the `description` and `inputSchema` in `packages/domain/sr
 
 ### Blind anti-fraud invoice registry
 
-Added since the last check of this page. All three store or check only a keyed HMAC token (`invtok_...`) and a blinded registrar hash (`reghash_...`) — never plaintext supplier, debtor, invoice number, amount, or another lender's identity. None has a schema-`required` list; the caller supplies either the invoice fields or `caseId`/`purchaseId` (and, for check/release, optionally a `token`).
+Added since the last check of this page. All three store or check only a keyed HMAC token (`invtok_...`) and a blinded registrar hash (`reghash_...`) — never plaintext supplier, debtor, invoice number, amount, or another lender's identity. Each has an `anyOf` schema constraint naming its valid input shapes instead of a flat `required` list: register and release accept `caseId` alone or the full invoice-field set; check and release also accept `token` alone. Full endpoint, token, match-kind, and custody detail: [Blind Pledge Registry](/platform/blind-pledge-registry).
 
 - **`register_financed_invoice`** — registers a financed invoice. Pass `supplier`, `debtor`, `invoiceNumber`, `amount`, `currency` (or `caseId`/`purchaseId` from Book). Returns `conflict: true` if another lender already registered it. Refuses with `503 registry_pepper_required` if the registry pepper is not configured.
 - **`check_invoice_financed`** — checks whether an invoice is already financed. Pass the same invoice fields, or a `token`. Returns only `{ financed, matchKind, ownRegistration, token }`.
@@ -164,7 +181,7 @@ SecureLend does not publish a public price. [Start a 7-day trial](https://secure
 
 - No tool was called, including `start_underwriting_package` and `read_package`.
 - OAuth login was not completed. Which individual `tools/call` names succeed or fail for a signed-in caller was not tested beyond the server-level 401 for an unauthenticated request.
-- Dynamic client registration (`registration_endpoint`) is not in the authorization server metadata.
+- `POST /oauth/register` was not actually called for this check; `registration_endpoint` was confirmed live in the authorization server metadata, and the request/response shape above comes from reading `packages/los/src/lender-oauth.mjs` and `apps/api/src/server.mjs`, same as the tool descriptions on this page.
 - Claude and ChatGPT menu labels were not checked.
 - The consumer comparison server is a different product: [Consumer marketplace MCP](/mcp/marketplace).
 - The double opt-in registry info-request tools above (`request_pledge_info`, `list_pledge_info_requests`, `respond_to_pledge_info_request`) were not independently called for this check; their descriptions and schemas were read from `packages/domain/src/lender-mcp-tools.mjs`, same as every other tool on this page.
