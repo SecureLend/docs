@@ -1,31 +1,48 @@
 ---
 title: Lender MCP
-description: Underwriting MCP at mcp.securelend.ai/v1/lender/mcp. OAuth 2.0 with PKCE and 11 tools. No tool approves a loan.
+description: Underwriting MCP at mcp.securelend.ai/v1/lender/mcp. OAuth 2.0 with PKCE or a chat key. Every method requires a bearer. 37 tools, including a blind anti-fraud invoice registry and double opt-in info requests.
 ---
 
 SecureLend, Inc. is a US (Delaware) company. The public site lists 8 The Green, Dover, DE 19901. This page is the underwriting MCP for business clients.
 
 The server URL is `https://mcp.securelend.ai/v1/lender/mcp`.
 
-Checked on 15 October 2026. The checks were read-only: OAuth discovery documents, `initialize`, and `tools/list`. No tool was called.
+Checked on 4 December 2026, two ways: a live read-only probe of this host (OAuth discovery documents and an unauthenticated `tools/list`, which now 401s — see below), and the tool list committed in `orgtom78/securelend-platform` at `packages/domain/src/lender-mcp-tools.mjs` (that repository is readable from the environment that checked this page). No tool was called.
 
-## What was returned
+## What changed since the last check (15 October 2026)
 
-`initialize` returned protocol `2025-03-26` and server info `securelend-lender` version `1.0.0`.
+- **Every method on this endpoint now requires a bearer, with no exception.** The previous check of this page found `tools/list` answering without a token. That is no longer true: a POST with no token, or an invalid one, to any JSON-RPC method on `/v1/lender/mcp` — `initialize`, `notifications/initialized`, `ping`, `tools/list`, `resources/list`, `resources/read`, and `tools/call` — now returns `401 {"error":"unauthenticated"}`, and the response **does** include a `WWW-Authenticate: Bearer` header naming `https://mcp.securelend.ai/.well-known/oauth-protected-resource/v1/lender/mcp`. Confirmed live on 4 December 2026:
 
-`tools/list` returned 11 tools without a bearer token. A GET of the same URL, with no token, returned 401 and `{"error":"unauthenticated"}`. The 401 response observed here did not include a `WWW-Authenticate` header. Discovery is the well-known document below.
+```
+curl -sS -i -X POST https://mcp.securelend.ai/v1/lender/mcp \
+  -H "content-type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+```
 
-## OAuth 2.0 with PKCE
+```
+HTTP/2 401
+www-authenticate: Bearer resource_metadata="https://mcp.securelend.ai/.well-known/oauth-protected-resource/v1/lender/mcp"
+cache-control: no-store
 
-Protected resource metadata:
+{"error":"unauthenticated"}
+```
 
-`https://mcp.securelend.ai/.well-known/oauth-protected-resource`
+- **The tool list grew from 11 to 37** (plus one tool, `submit_feedback`, that `tools/list` only returns for a signed-in tenant with the learning ledger on — so an authenticated caller may see 38). The 11 originally documented here are still present, two under new names (`run_file` is now `walk_credit_file`; `run_pack` is now `score_case_against_pack`). The 26 added tools cover a blind anti-fraud invoice registry, double opt-in registry info requests, originator/Book/Underwrite queues, term sheet staging, the full decision-to-funding path, and external case sharing.
+- The two tools that could be called before a sign-in (`start_underwriting_package`, `read_package`) are unchanged in that respect at the tool-dispatch layer, but a POST to `/v1/lender/mcp` with no bearer at all is now rejected before dispatch even reaches that check (see the 401 above). Calling either tool anonymously therefore requires whatever no-login path the client already has a token for; this page does not re-test that path and makes no claim about which tokens qualify.
+
+## OAuth 2.0 with PKCE, or a chat key
+
+Two ways to authenticate. Both act as a named person on one workspace. Neither accepts a tenant id in the tool arguments.
+
+**Chat key.** In Settings, create one key and send it as `Authorization: Bearer`. The plaintext is shown once. This is the path for Hermes and an on-prem client.
+
+**OAuth**, for ChatGPT, Claude, and any public PKCE client. Authorization code with PKCE `S256`, plus a rotating `refresh_token` grant (no client secret).
+
+Protected resource metadata: `https://mcp.securelend.ai/.well-known/oauth-protected-resource/v1/lender/mcp`
 
 That document names the resource `https://mcp.securelend.ai/v1/lender/mcp`, scope `lender`, bearer method `header`, and authorization server `https://mcp.securelend.ai`.
 
-Authorization server metadata:
-
-`https://mcp.securelend.ai/.well-known/oauth-authorization-server`
+Authorization server metadata: `https://mcp.securelend.ai/.well-known/oauth-authorization-server`
 
 Observed fields:
 
@@ -33,144 +50,121 @@ Observed fields:
 - Authorize: `https://mcp.securelend.ai/oauth/authorize`
 - Token: `https://mcp.securelend.ai/oauth/token`
 - Response type: `code`
-- Grant: `authorization_code`
+- Grant: `authorization_code`, plus `refresh_token` with no client secret
 - Code challenge method: `S256` (PKCE)
 - Token endpoint auth method: `none`
 - Scope: `lender`
 
-The authorization server metadata has no `registration_endpoint`. This page does not claim that dynamic client registration works.
+| Client id | Redirect |
+| --- | --- |
+| chatgpt | `https://chatgpt.com/connector_platform_oauth_redirect` |
+| claude | `https://claude.ai/api/mcp/auth_callback` and `https://claude.com/api/mcp/auth_callback` |
 
-An OAuth login was not completed, so this page does not claim which calls succeed with or without a token, beyond the `initialize` and `tools/list` calls above.
+Other clients `POST /oauth/register` (public clients only, no client secret). Revoke a sign-in from Settings; the chat key stays until a new one is created.
+
+An OAuth login was not completed for this check, so this page does not claim which individual `tools/call` names succeed or fail beyond the server-level 401 above.
 
 ## Tools
 
-Wording below follows the `description` and `inputSchema` from `tools/list`. Required fields are the schema's `required` list. Every one of the 11 tool schemas sets `additionalProperties` to `false` on the root object. The `guarantees` item object, below, does not set that keyword.
+Wording below follows the `description` and `inputSchema` in `packages/domain/src/lender-mcp-tools.mjs`. "Required" is that schema's `required` list; a tool with no `required` list has no schema-mandatory fields, even where the description names fields a caller functionally needs to supply one of.
 
-### resolve_listed_company
+### File, spread, and memo
 
-Resolve a ticker, legal name, or CIK. Writes nothing. Returns one chosen company or the candidates.
+- **`resolve_listed_company`** — resolve a ticker, legal name, or CIK; writes nothing. Required: `query`, `asOf` (`YYYY-MM-DD`).
+- **`read_listed_company`** — fetch the annual filing and cite it on the open case; an ambiguous name writes nothing. Required: `asOf`. Optional: `query`, `cik`, `caseId`.
+- **`open_case`** — open a case on the caller's workspace; any tenant id in the arguments is ignored. No required fields.
+- **`upload_case_document`** — attach a PDF, JPEG, or PNG to an existing case. Pass `content` as base64 or an https `url`. Required: `caseId`.
+- **`read_case`** — status, facts, evidence ids, gaps, recommendation, document names/types, pending jobs, memo id/status, provenance, discrepancies, auditor confirmation, debtor verification, funding-batch summary, and covenant reviews. No storage keys. Required: `caseId`.
+- **`walk_credit_file`** (named `run_file` in the 15 October 2026 check) — index documents, extract facts, spread financials; starts or returns the walk job already running. Does not draft the memo or approve. Required: `caseId`.
+- **`read_case_spread`** — per-year statement lines and ratios (equity, total debt, D/E, DSCR) plus recorded overrides. Read only. Required: `case_id` or `caseId`.
+- **`override_spread_cell`** — override one spread cell for a fiscal year and line key; audits actor and before/after values; recomputes ratios and workbooks. Required: `case_id`/`caseId`, `fiscal_year`, `line_key`, `value`, `reason`.
+- **`score_case_against_pack`** (named `run_pack` in the 15 October 2026 check) — score facts already on the case against the active pack; returns `walk_pending` while a walk runs. Required: `caseId`.
+- **`chase_missing_documents`** — names every missing document/number; drafts a chase email and does not send it. Required: `caseId`.
+- **`screen_sanctions`** — SANCTIONS or PEP via OpenSanctions; a missing key writes nothing. Required: `caseId`.
+- **`draft_memo_from_file`** — drafts a credit memo from the file; `lenderFact` records one stated fact before drafting. Required: `caseId`.
+- **`import_case_memo`** — saves caller-written markdown as a new memo version; does not walk, call a model, or redraft. Required: `caseId`, `markdown`.
+- **`start_underwriting_package`** — opens a package and returns `deskUrl`, `dashboardUrl`, `exportUrl`. Does not approve. Required: `borrower`, `amount`, `currency`, `security` (`unsecured`/`secured`; `secured` also needs a complete `guarantees` entry).
+- **`read_package`** — reads a package without re-running checks. Optional: `packageId`, `caseId`.
 
-Required: `query`, `asOf` (`YYYY-MM-DD`).
+### Blind anti-fraud invoice registry
 
-### read_listed_company
+Added since the last check of this page. All three store or check only a keyed HMAC token (`invtok_...`) and a blinded registrar hash (`reghash_...`) — never plaintext supplier, debtor, invoice number, amount, or another lender's identity. None has a schema-`required` list; the caller supplies either the invoice fields or `caseId`/`purchaseId` (and, for check/release, optionally a `token`).
 
-Read the annual filing on or before `asOf` and cite it on the caller's case. An ambiguous name writes nothing. Omit `caseId` to open or reuse the filing case.
+- **`register_financed_invoice`** — registers a financed invoice. Pass `supplier`, `debtor`, `invoiceNumber`, `amount`, `currency` (or `caseId`/`purchaseId` from Book). Returns `conflict: true` if another lender already registered it. Refuses with `503 registry_pepper_required` if the registry pepper is not configured.
+- **`check_invoice_financed`** — checks whether an invoice is already financed. Pass the same invoice fields, or a `token`. Returns only `{ financed, matchKind, ownRegistration, token }`.
+- **`release_financed_invoice`** — deletes a financed-invoice registration. Only the registering workspace can delete its own token; another workspace gets `403 registry_forbidden`.
 
-Required: `asOf`. Optional: `query`, `cik`, `caseId`.
+### Double opt-in registry info requests
 
-### open_case
+Added since the last check of this page, alongside the matching REST routes under `/v1/registry/pledges/...`. These ask the registrant of a pledge for contact or scope details without ever revealing the requestor's pledge token or its registrant back to the requestor; nothing releases until the registrant explicitly accepts.
 
-Open a case on the caller's tenant. The description says this is the same record as New file, and that any tenant id in the arguments is ignored.
+- **`request_pledge_info`** — asks the registrant of a `pledgeToken` to release contact/scope details; creates a `pending` request. Returns `not_found` if the token is not in the registry. Required: `pledgeToken`, `requestorContact` (`name`, `email`), `requestedInfo`. Optional: `ttlDays`.
+- **`list_pledge_info_requests`** — lists requests for the signed-in workspace. `role` `registrant` (default) for requests about this workspace's own pledges, `requestor` for requests this workspace made. Read only. No required fields.
+- **`respond_to_pledge_info_request`** — accepts or declines a pending request; only the registrant may respond. Accepting requires releasing at least one of `releaseName`/`releaseCompany`/`releaseEmail`/`releasePhone` or `approvedInfo`. Required: `id`, `response` (`accept`/`decline`).
 
-No required fields. Optional: `id`, `legalName`, `email`, `source`.
+### Originator, Book, and Underwrite queues
 
-### read_case
+- **`list_originator_leads`** — ranked broker submissions; complete packs with zero knockouts first. Optional: `since`, `complete`.
+- **`open_originator_lead`** — opens a lead as a file. Required: `leadId`.
+- **`draft_originator_chase`** — stages an originator chase email as a draft. Required: `leadId`.
+- **`read_origination_baseline`** — `originationBaseline` and `baselineDelta` on a booked file; `not_booked` without a loan. Required: `caseId`.
+- **`verify_document_hashes`** — verifies each reported funding line's `documentSha256`. Read only. Required: `caseId`.
+- **`list_book_person_queue`** — Book items needing a person. No required fields.
+- **`list_marketplace_leads`** — plugin/placement enquiries visible to this workspace. Optional: `since`, `complete`.
+- **`list_underwrite_queue`** — Underwrite items needing a person. No required fields.
+- **`list_second_look_inbox`** — consented second-look packages in this workspace inbox. No required fields.
+- **`open_second_look_offer`** — opens a consented second-look package. Required: `offerId`.
 
-Read one case: status, facts, evidence ids, gaps, recommendation, document file names and types, pending jobs, and memo id plus status. No storage keys.
+### Term sheet, decision, and funding
 
-Required: `caseId`.
+- **`stage_term_sheet`** — stages an indicative term sheet for a named human to sign alongside Approve; not a rate lock. Required: `caseId`, `principalAmount`, `rateBps`, `termMonths`.
+- **`prepare_decision`** — composes a walk, pack score, draft memo, and derived indicative terms for a named approver; never records a decision. Required: `caseId`.
+- **`record_credit_decision`** — records approve/refer/decline as the signed-in approver after `confirmed: true`. Required: `caseId`, `outcome` (`approve`/`refer`/`decline`).
+- **`close_case_to_loan`** — books the approved file as a loan after `confirmed: true`. Does not send, bind, sign, or wire. Required: `caseId`.
+- **`bind_funding_buyer`** — opens distribution if needed and hash-binds a funding buyer after `confirmed: true`. Does not close, sign, or wire. Required: `caseId`, `buyerId`.
+- **`sign_funding_batch`** — signs a staged draw into purchases after `confirmed: true`; funded stays false. Required: `caseId`, `batchId`.
 
-### run_file
+### External sharing
 
-Walk the file. The description says this is the same as Run file. It returns the job already running on this case. It does not attach a walk memo.
+- **`create_case_share`** — creates a read-only external share link for named recipient emails; creating it sends no email. Required: `caseId`, `recipients`.
+- **`list_case_shares`** — lists share links on a case: URL, recipients, documents flag, expiry, revoked state. Required: `caseId`.
+- **`revoke_case_share`** — revokes an external share link. Required: `caseId`, `token`.
 
-Required: `caseId`.
+### Feedback
 
-### run_pack
+- **`submit_feedback`** — records a 1–9 rating or a correction for a `generationId`. Required: `generationId`, `rating`. Only listed in `tools/list` when the learning ledger is on for the signed-in tenant.
 
-Score the facts already on the case against the active pack. The description says this is the same as Run pack. It does not accept facts in the arguments. It returns `walk_pending` while a walk is running.
-
-Required: `caseId`. Optional: `event`.
-
-### chase_missing_documents
-
-Name every missing pack document and missing required number. When the file has a borrower email, it drafts a chase email and does not send it. If the same items are still missing, it returns the existing draft.
-
-Required: `caseId`.
-
-### screen_sanctions
-
-Screen a name on the case with OpenSanctions. The description says this is the same as Screen OpenSanctions, for `SANCTIONS` or `PEP`. A missing key writes nothing and does not pass the file.
-
-Required: `caseId`. Optional: `name`, `checkType` (`SANCTIONS` or `PEP`).
-
-### draft_memo_from_file
-
-Draft a credit memo from the case file. The description says this uses the same case id as Draft from file, the tenant model when one is saved, and otherwise the file template.
-
-Required: `caseId`.
-
-### start_underwriting_package
-
-Open an underwriting package and return the desk URL, `dashboardUrl`, and `exportUrl`. Checks run on their own. Does not approve the loan. `dashboardUrl` is the hosted package page. `exportUrl` is the zip.
-
-Required: `borrower`, `amount`, `currency`, `security` (`unsecured` or `secured`). The description says a secured loan also needs a complete guarantee.
-
-`borrower` is a string. The schema description says: "Legal name, ticker, or both. NASDAQ: OPTX and a trailing (OPTX) are the listed issuer. A private company name returns connectUrl and sources."
-
-Optional: `guarantees`, `purpose`, `tenorMonths`, `amortisation`, `pricing`. Here `pricing` is a string on the loan request. It is not a SecureLend fee.
-
-`guarantees` is an array of objects. Each item requires `type`: `personal_guarantee`, `corporate_or_parent`, `blanket_lien`, `asset`, or `government_guarantee`. Optional item fields are `who` (string), `limited` (boolean), `asset` (string), and `program` (string).
-
-The description also says: the first listed package can run once without an account; a name that is not an SEC-listed issuer does not open a file until a private-company source is connected; send the user to `connectUrl`; they choose a source and save the key in the browser; do not ask for a key in the chat; do not draft figures.
-
-That no-account path was not called.
-
-### read_package
-
-Read an underwriting package. Does not re-run the checks. Without a sign-in, pass the guest `packageId`. A workspace `caseId` requires the workspace.
-
-Optional: `packageId`, `caseId`. Neither is in the schema's `required` list.
+Every tool schema sets `additionalProperties: false` on its root object.
 
 ## Reads and writes
 
-This split follows the descriptions. It was not tested by calling the tools.
+This split follows the descriptions; it was not independently tested by calling the tools.
 
-Descriptions that say the tool writes nothing, or only reads:
+Writes nothing, or only reads: `resolve_listed_company`, `read_case`, `read_case_spread`, `read_package`, `check_invoice_financed`, `list_pledge_info_requests`, `list_originator_leads`, `read_origination_baseline`, `verify_document_hashes`, `list_book_person_queue`, `list_marketplace_leads`, `list_underwrite_queue`, `list_second_look_inbox`, `list_case_shares`.
 
-- `resolve_listed_company` writes nothing.
-- `read_case` reads one case.
-- `read_package` reads a package and does not re-run the checks.
+Open, start, or draft something: `read_listed_company`, `open_case`, `upload_case_document`, `walk_credit_file`, `override_spread_cell`, `score_case_against_pack`, `chase_missing_documents`, `screen_sanctions`, `draft_memo_from_file`, `import_case_memo`, `start_underwriting_package`, `request_pledge_info`, `respond_to_pledge_info_request`, `open_originator_lead`, `draft_originator_chase`, `open_second_look_offer`, `stage_term_sheet`, `prepare_decision`, `create_case_share`.
 
-Descriptions that open a record, start work, or draft something:
-
-- `read_listed_company` can open or reuse a filing case when `caseId` is omitted.
-- `open_case` opens a case.
-- `run_file` walks the file.
-- `run_pack` scores facts already on the case.
-- `chase_missing_documents` drafts an email and does not send it.
-- `screen_sanctions` screens a name. A missing key writes nothing.
-- `draft_memo_from_file` drafts a credit memo.
-- `start_underwriting_package` opens a package.
+Destructive (deletes a record): `release_financed_invoice`, `revoke_case_share`.
 
 ## No loan approval
 
-No tool in this list approves a loan. `start_underwriting_package` says "Does not approve the loan."
+No tool in this list approves a loan. `start_underwriting_package`'s description says "Does not approve the loan." `record_credit_decision`, `close_case_to_loan`, `bind_funding_buyer`, and `sign_funding_batch` all require a signed-in, named approver and `confirmed: true`, and none of the four sends, binds, signs, or wires on its own — each is one explicit step in a longer human-gated chain.
 
-A package records no credit decision, on the hosted page that was read. On 15 October 2026 a public guest package page stated "Hosted package · no credit decision is recorded", "No credit decision is recorded on a guest package.", and, in the memo, "This draft does not record a credit decision." A signed-in workspace package was not opened.
-
-That page is [this hosted package](https://securelend.ai/v1/guest/packages/gp_lQvc0NCc2bwWKgXaGHHYsGymLzWYXkzj1bk4oJmEnTs/dashboard). It was read with GET. It was not created for this page. The header is "SYNTEC OPTICS HOLDINGS, INC. · underwriting package". The page offers an Excel workbook, a Memo (Word), a Sanctions file, and a package zip. The memo cites EDGAR 10-K and 10-Q figures. Where a figure is not on the file, it says so. One line on that page: "Debt service coverage is not calculated." The spread has no debt-service line, and no debt schedule, tax return, or bank statement is on the file.
-
-`read_package` says that without a sign-in you pass the guest `packageId`. That read was not called from here. The page above was opened in a browser GET.
-
-## Trial
-
-SecureLend does not publish a public price.
-
-[Start a 7-day trial](https://securelend.ai/login?trial=1) or [talk to us](https://securelend.ai/contact). The public site footer lists `sales@securelend.ai`.
-
-The public marketing site calls that trial the Senior Analyst trial. These docs do not describe a separate Senior Analyst API. The underwriting tools are the 11 above. The sample package is a cited credit memo built from filings, and it states that no credit decision is recorded.
+On 15 October 2026 a public guest package page (built from public SEC filings) stated "Hosted package · no credit decision is recorded," "No credit decision is recorded on a guest package," and, in the memo, "This draft does not record a credit decision." That guest page was not re-opened for this check.
 
 ## UWBench
 
-[UWBench](https://github.com/uwbench/uwbench) describes itself as an open, vendor-neutral benchmark for credit underwriting agents. The DOI linked from the SecureLend site is [10.5281/zenodo.22035851](https://doi.org/10.5281/zenodo.22035851). This page does not report a score. The benchmark was not run.
+[UWBench](https://github.com/uwbench/uwbench) describes itself as an open, vendor-neutral benchmark for credit underwriting agents. The DOI linked from the SecureLend site is [10.5281/zenodo.22035851](https://doi.org/10.5281/zenodo.22035851). This page does not report a score. The benchmark was not run as part of this check.
+
+## Trial
+
+SecureLend does not publish a public price. [Start a 7-day trial](https://securelend.ai/login?trial=1) or [talk to us](https://securelend.ai/contact).
 
 ## Not tested
 
 - No tool was called, including `start_underwriting_package` and `read_package`.
-- OAuth login was not completed.
-- Which tools reject a missing token was not tested. `tools/list` answered without a token. `read_package` says a guest `packageId` works without a sign-in, and a workspace `caseId` requires the workspace.
-- Dynamic client registration is not in the metadata.
-- Claude and ChatGPT menu labels were not checked. Add `https://mcp.securelend.ai/v1/lender/mcp` in a client that can do OAuth 2.0 with PKCE (`S256`).
+- OAuth login was not completed. Which individual `tools/call` names succeed or fail for a signed-in caller was not tested beyond the server-level 401 for an unauthenticated request.
+- Dynamic client registration (`registration_endpoint`) is not in the authorization server metadata.
+- Claude and ChatGPT menu labels were not checked.
 - The consumer comparison server is a different product: [Consumer marketplace MCP](/mcp/marketplace).
-- `https://github.com/orgtom78/securelend-platform` was not readable from the environment that checked this page. Tool names and descriptions on this page come from the live `tools/list` response, not from that repository.
+- The double opt-in registry info-request tools above (`request_pledge_info`, `list_pledge_info_requests`, `respond_to_pledge_info_request`) were not independently called for this check; their descriptions and schemas were read from `packages/domain/src/lender-mcp-tools.mjs`, same as every other tool on this page.
