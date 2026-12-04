@@ -1,6 +1,6 @@
 ---
 title: Lender MCP
-description: Underwriting MCP at mcp.securelend.ai/v1/lender/mcp. OAuth 2.0 with PKCE or a chat key. Every method requires a bearer. 34 tools, including a blind anti-fraud invoice registry.
+description: Underwriting MCP at mcp.securelend.ai/v1/lender/mcp. OAuth 2.0 with PKCE or a chat key. Every method requires a bearer. 37 tools, including a blind anti-fraud invoice registry and double opt-in info requests.
 ---
 
 SecureLend, Inc. is a US (Delaware) company. The public site lists 8 The Green, Dover, DE 19901. This page is the underwriting MCP for business clients.
@@ -27,7 +27,7 @@ cache-control: no-store
 {"error":"unauthenticated"}
 ```
 
-- **The tool list grew from 11 to 34** (plus one tool, `submit_feedback`, that `tools/list` only returns for a signed-in tenant with the learning ledger on — so an authenticated caller may see 35). The 11 originally documented here are still present, two under new names (`run_file` is now `walk_credit_file`; `run_pack` is now `score_case_against_pack`). The 23 added tools cover a blind anti-fraud invoice registry, originator/Book/Underwrite queues, term sheet staging, the full decision-to-funding path, and external case sharing.
+- **The tool list grew from 11 to 37** (plus one tool, `submit_feedback`, that `tools/list` only returns for a signed-in tenant with the learning ledger on — so an authenticated caller may see 38). The 11 originally documented here are still present, two under new names (`run_file` is now `walk_credit_file`; `run_pack` is now `score_case_against_pack`). The 26 added tools cover a blind anti-fraud invoice registry, double opt-in registry info requests, originator/Book/Underwrite queues, term sheet staging, the full decision-to-funding path, and external case sharing.
 - The two tools that could be called before a sign-in (`start_underwriting_package`, `read_package`) are unchanged in that respect at the tool-dispatch layer, but a POST to `/v1/lender/mcp` with no bearer at all is now rejected before dispatch even reaches that check (see the 401 above). Calling either tool anonymously therefore requires whatever no-login path the client already has a token for; this page does not re-test that path and makes no claim about which tokens qualify.
 
 ## OAuth 2.0 with PKCE, or a chat key
@@ -94,6 +94,14 @@ Added since the last check of this page. All three store or check only a keyed H
 - **`check_invoice_financed`** — checks whether an invoice is already financed. Pass the same invoice fields, or a `token`. Returns only `{ financed, matchKind, ownRegistration, token }`.
 - **`release_financed_invoice`** — deletes a financed-invoice registration. Only the registering workspace can delete its own token; another workspace gets `403 registry_forbidden`.
 
+### Double opt-in registry info requests
+
+Added since the last check of this page, alongside the matching REST routes under `/v1/registry/pledges/...`. These ask the registrant of a pledge for contact or scope details without ever revealing the requestor's pledge token or its registrant back to the requestor; nothing releases until the registrant explicitly accepts.
+
+- **`request_pledge_info`** — asks the registrant of a `pledgeToken` to release contact/scope details; creates a `pending` request. Returns `not_found` if the token is not in the registry. Required: `pledgeToken`, `requestorContact` (`name`, `email`), `requestedInfo`. Optional: `ttlDays`.
+- **`list_pledge_info_requests`** — lists requests for the signed-in workspace. `role` `registrant` (default) for requests about this workspace's own pledges, `requestor` for requests this workspace made. Read only. No required fields.
+- **`respond_to_pledge_info_request`** — accepts or declines a pending request; only the registrant may respond. Accepting requires releasing at least one of `releaseName`/`releaseCompany`/`releaseEmail`/`releasePhone` or `approvedInfo`. Required: `id`, `response` (`accept`/`decline`).
+
 ### Originator, Book, and Underwrite queues
 
 - **`list_originator_leads`** — ranked broker submissions; complete packs with zero knockouts first. Optional: `since`, `complete`.
@@ -132,9 +140,9 @@ Every tool schema sets `additionalProperties: false` on its root object.
 
 This split follows the descriptions; it was not independently tested by calling the tools.
 
-Writes nothing, or only reads: `resolve_listed_company`, `read_case`, `read_case_spread`, `read_package`, `check_invoice_financed`, `list_originator_leads`, `read_origination_baseline`, `verify_document_hashes`, `list_book_person_queue`, `list_marketplace_leads`, `list_underwrite_queue`, `list_second_look_inbox`, `list_case_shares`.
+Writes nothing, or only reads: `resolve_listed_company`, `read_case`, `read_case_spread`, `read_package`, `check_invoice_financed`, `list_pledge_info_requests`, `list_originator_leads`, `read_origination_baseline`, `verify_document_hashes`, `list_book_person_queue`, `list_marketplace_leads`, `list_underwrite_queue`, `list_second_look_inbox`, `list_case_shares`.
 
-Open, start, or draft something: `read_listed_company`, `open_case`, `upload_case_document`, `walk_credit_file`, `override_spread_cell`, `score_case_against_pack`, `chase_missing_documents`, `screen_sanctions`, `draft_memo_from_file`, `import_case_memo`, `start_underwriting_package`, `open_originator_lead`, `draft_originator_chase`, `open_second_look_offer`, `stage_term_sheet`, `prepare_decision`, `create_case_share`.
+Open, start, or draft something: `read_listed_company`, `open_case`, `upload_case_document`, `walk_credit_file`, `override_spread_cell`, `score_case_against_pack`, `chase_missing_documents`, `screen_sanctions`, `draft_memo_from_file`, `import_case_memo`, `start_underwriting_package`, `request_pledge_info`, `respond_to_pledge_info_request`, `open_originator_lead`, `draft_originator_chase`, `open_second_look_offer`, `stage_term_sheet`, `prepare_decision`, `create_case_share`.
 
 Destructive (deletes a record): `release_financed_invoice`, `revoke_case_share`.
 
@@ -159,4 +167,4 @@ SecureLend does not publish a public price. [Start a 7-day trial](https://secure
 - Dynamic client registration (`registration_endpoint`) is not in the authorization server metadata.
 - Claude and ChatGPT menu labels were not checked.
 - The consumer comparison server is a different product: [Consumer marketplace MCP](/mcp/marketplace).
-- A double-opt-in registry info-request tool (matching the REST `POST /v1/registry/pledges/{token}/info-request` flow) is not yet on this MCP surface as of this check; the REST registry endpoints have a separate request/respond/list/withdraw flow this page does not cover.
+- The double opt-in registry info-request tools above (`request_pledge_info`, `list_pledge_info_requests`, `respond_to_pledge_info_request`) were not independently called for this check; their descriptions and schemas were read from `packages/domain/src/lender-mcp-tools.mjs`, same as every other tool on this page.
