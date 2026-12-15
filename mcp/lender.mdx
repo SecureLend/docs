@@ -167,8 +167,7 @@ Destructive (deletes a record): `release_financed_invoice`, `revoke_case_share`.
 
 Some tools pass the case file to another AI model, which writes the answer. SecureLend runs the tool; the model provider writes the text.
 
-- **`draft_memo_from_file`** and the memo inside **`prepare_decision`**: Grok, run by xAI, when SecureLend's credit model is on. Otherwise the workspace's own model when one is set, otherwise a fixed template with no model.
-- **`walk_credit_file`** (document extraction and spreading): the workspace's own model when one is set. Otherwise Gemini, run by Google, then Amazon Nova on Amazon Bedrock, run by AWS.
+- **`walk_credit_file`** (document extraction and spreading), **`draft_memo_from_file`** and the memo inside **`prepare_decision`**: Gemini, run by Google, with a fallback model on Amazon Bedrock, run by AWS. A workspace that set its own model uses that one instead.
 - **Your own provider.** `configure_model_provider` points the workspace at an OpenAI-compatible HTTPS endpoint or OpenRouter. From then on that provider receives the file and writes the answer. `get_model_config` shows which one is active and never returns the key.
 
 ## What the tools can send, delete, or change
