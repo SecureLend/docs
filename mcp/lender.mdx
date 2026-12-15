@@ -163,6 +163,22 @@ Open, start, or draft something: `read_listed_company`, `open_case`, `upload_cas
 
 Destructive (deletes a record): `release_financed_invoice`, `revoke_case_share`.
 
+## Which AI model writes the answer
+
+Some tools pass the case file to another AI model, which writes the answer. SecureLend runs the tool; the model provider writes the text.
+
+- **`walk_credit_file`** (document extraction and spreading), **`draft_memo_from_file`** and the memo inside **`prepare_decision`**: Gemini, run by Google, with a fallback model on Amazon Bedrock, run by AWS. A workspace that set its own model uses that one instead.
+- **Your own provider.** `configure_model_provider` points the workspace at an OpenAI-compatible HTTPS endpoint or OpenRouter. From then on that provider receives the file and writes the answer. `get_model_config` shows which one is active and never returns the key.
+
+## What the tools can send, delete, or change
+
+Every tool needs a signed-in user. No tool moves money. No tool sends email: `chase_missing_documents` and `draft_originator_chase` only draft, and a person sends.
+
+- **Change access:** `create_case_share` gives named people a read-only link to a case; `revoke_case_share` removes it. `configure_model_provider` changes which AI provider receives the workspace's files.
+- **Send or publish to another party:** `register_financed_invoice` adds a blind invoice token to a registry other lenders can match. `request_pledge_info` sends a request to another lender. `respond_to_pledge_info_request` can release your name, company, email or phone to that lender. `offer_fidus_terms` sends indicative terms to an anonymized Fidus borrower. `screen_sanctions` sends a name to OpenSanctions. `submit_feedback` sends a rating to SecureLend.
+- **Delete:** `release_financed_invoice` deletes a registry entry.
+- **Record and sign** (named approver and `confirmed: true`): `record_credit_decision`, `close_case_to_loan`, `bind_funding_buyer`, `sign_funding_batch`.
+
 ## No loan approval
 
 No tool in this list approves a loan. `start_underwriting_package`'s description says "Does not approve the loan." `record_credit_decision`, `close_case_to_loan`, `bind_funding_buyer`, and `sign_funding_batch` all require a signed-in, named approver and `confirmed: true`, and none of the four sends, binds, signs, or wires on its own — each is one explicit step in a longer human-gated chain.
