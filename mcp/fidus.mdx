@@ -1,0 +1,131 @@
+---
+title: Fidus borrower MCP
+description: Fidus by SecureLend at securelend.ai/v1/fidus/mcp. OAuth 2.0 with PKCE and dynamic client registration, scope borrower. 10 tools for business borrowers. Not a lender; no tool approves credit or moves money.
+---
+
+Fidus is the borrower side of SecureLend. It helps a business owner get ready for commercial financing and talk to lenders on the owner's terms. SecureLend, Inc. is a US (Delaware) company at 8 The Green, Dover, DE 19901.
+
+The server URL is `https://securelend.ai/v1/fidus/mcp`.
+
+**SecureLend is not a lender.** No Fidus tool approves credit, signs anything or moves money. Readiness checks are non-binding. A named person at the lender runs credit approval. Fidus never originates merchant cash advances; it only flags existing MCA debits as refinance candidates.
+
+Checked on 15 December 2026 with a live read-only probe of this host (OAuth discovery documents, an unauthenticated `initialize`, and the public `tools/list`). No tool was called.
+
+## Connect
+
+**Claude.** Add a custom connector with the server URL above, or install Fidus by SecureLend from the Connectors Directory once it is listed. Claude registers itself and opens the SecureLend sign-in.
+
+**Claude Code.**
+
+```
+claude mcp add --transport http fidus https://securelend.ai/v1/fidus/mcp
+```
+
+Then run `/mcp` and sign in.
+
+You need a SecureLend borrower account (created at first sign-in) with a verified email, and a QuickBooks Online or Xero company you can authorize. Fidus is for US businesses and is free for borrowers.
+
+## OAuth 2.0 with PKCE
+
+Discovery (`tools/list`, `prompts/list`) is public. `initialize` and every `tools/call` need a bearer. Without one the server answers `401` with a pointer to its protected resource metadata:
+
+```
+curl -sS -i -X POST https://securelend.ai/v1/fidus/mcp \
+  -H "content-type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}'
+```
+
+```
+HTTP/2 401
+www-authenticate: Bearer resource_metadata="https://securelend.ai/.well-known/oauth-protected-resource/v1/fidus/mcp", scope="borrower"
+
+{"error":"unauthenticated"}
+```
+
+Protected resource metadata: `https://securelend.ai/.well-known/oauth-protected-resource/v1/fidus/mcp`. It names the resource `https://securelend.ai/v1/fidus/mcp`, scope `borrower`, bearer method `header`, and authorization server `https://securelend.ai`.
+
+Authorization server metadata: `https://securelend.ai/.well-known/oauth-authorization-server`
+
+- Authorize: `https://securelend.ai/oauth/authorize`
+- Token: `https://securelend.ai/oauth/token`
+- Registration: `https://securelend.ai/oauth/register` (public clients, no secret)
+- Grants: `authorization_code` and `refresh_token`
+- Code challenge method: `S256`
+- Token endpoint auth method: `none`
+
+Redirect URIs must be https, or http on loopback (`localhost`, `127.0.0.1`, `[::1]`) on any port. That covers `https://claude.ai/api/mcp/auth_callback` and Claude Code's local callback.
+
+Only a grant issued for this resource works here. A lender sign-in or a Settings chat key is refused, and a lender workspace gets `403 wrong_side` on every tool.
+
+## Tools
+
+The server lists 10 tools. Each has a title and `readOnlyHint` / `destructiveHint` annotations, so Claude asks before every tool that changes or sends something.
+
+### Read
+
+- **`fidus_get_onboarding_status`** — your Fidus cases, active QuickBooks or Xero connections, last sync time and the next step. No arguments.
+- **`fidus_sync_and_diagnose`** — non-binding readiness for a working capital line or term loan, factoring or ABL, and SBA 7(a), from your synced books, every figure cited. Required: `caseId`.
+- **`fidus_financial_health_actions`** — overdue invoices to collect first, a 30/60/90-day cash outlook, and gaps that hold back better terms (DSO, customer concentration, debt service coverage, MCA refinance savings). Required: `caseId`.
+- **`fidus_review_case`** — your active memos with citations, and the status of any anonymized teasers. Required: `caseId`.
+- **`fidus_list_quotes`** — lender responses to your teasers, with indicative terms when offered. Required: `caseId`.
+
+### Change or send
+
+- **`fidus_connect_accounting`** — creates a case if you have none and returns a QuickBooks or Xero sign-in link. Required: `platform` (`quickbooks` or `xero`). Optional: `caseId`, `legalName`.
+- **`fidus_prepare_application`** — drafts a free cited memo for you to review. Required: `caseId`, `product`, `confirmPrepare: true`. Optional: `amount`.
+- **`fidus_share_anonymized`** — without `confirmShare`, previews how many lenders match and the exact anonymized fields. With `confirmShare: true`, circulates the teaser. Required: `caseId`. Optional: `product`, `memoId`, `confirmShare`.
+- **`fidus_retire_memo`** — takes a memo out of matching and sharing. Required: `caseId`, `memoId`. Optional: `reason`.
+- **`fidus_accept_quote`** — accepts one lender's indicative terms and releases your full file to that lender. Required: `caseId`, `quoteId`, `termsId`, `shareFullFile: true`.
+
+Two prompts are also listed: `fidus_guided_onboarding` and `fidus_financial_health_check`.
+
+## Which AI model writes the answer
+
+One tool passes your data to another AI model, which writes part of the answer. SecureLend runs the tool; the model provider writes the text.
+
+- **`fidus_prepare_application`** sends your accounting figures and their citations to an AI model that drafts the credit analysis on the lender-side copy of the file: **Gemini, run by Google**, with a fallback model on **Amazon Bedrock, run by AWS**. The memo text you review is built from the cited figures.
+- **A workspace's own provider.** If your SecureLend workspace set its own OpenAI-compatible endpoint or OpenRouter key, that provider receives the data and writes the analysis instead.
+- **Every other Fidus tool** computes its answer with fixed rules and calls no AI model.
+
+## What the tools can send, delete, or change
+
+Every tool needs a signed-in borrower. Each tool that changes or sends something needs your explicit confirmation. **No tool sends email, deletes data, approves credit, signs or moves money.**
+
+- **Send to lenders:**
+  - `fidus_share_anonymized` with `confirmShare: true` puts an anonymized teaser in each matched lender's SecureLend inbox. The teaser holds a structured purpose code, a two-digit industry sector and a banded amount. It never includes your business name, contact details or free text. It also records your consent to circulate it.
+  - `fidus_accept_quote` with `shareFullFile: true` releases your full file, including business name, memo and KYC documents, to that one lender through a code-protected link. That lender may then run business verification, sanctions screening and identity checks.
+- **Connect an outside account:** `fidus_connect_accounting` creates a case and returns a QuickBooks or Xero sign-in link. Nothing is read until you approve on Intuit's or Xero's page. After that SecureLend reads reports read-only and never writes to your books.
+- **Write:** `fidus_prepare_application` saves a memo and a consent record, and replaces an earlier active memo for the same product.
+- **Retire:** `fidus_retire_memo` takes a memo out of matching and sharing. The record is kept, not erased.
+
+Lenders see nothing until you confirm a share, and no name or contact details until you accept a quote.
+
+## Errors
+
+A tool that cannot run returns an `isError` result with a code and a next step, rather than a bare HTTP error.
+
+| Code | Meaning | What to do |
+| --- | --- | --- |
+| `not_found` | No case with that `caseId` on your account | Call `fidus_get_onboarding_status` to list your cases |
+| `forbidden` | The case belongs to another borrower | Use one of your own cases |
+| `data_needed` | No synced QuickBooks or Xero books yet | Finish `fidus_connect_accounting`, then retry |
+| `memo_required` | No verified memo to share | Call `fidus_prepare_application` first |
+| `memo_not_active` | The memo was retired or replaced | Prepare a new memo |
+| `unsupported_product` | Product is not `working_capital_line`, `factoring_abl` or `sba_7a` | Pick one of those three |
+| `invalid_body` | A required confirmation or field is missing | Read the message; it names the field |
+
+Sign-in problems keep their HTTP status: `401` starts the sign-in, and `403` with a message means the account is not a borrower account, the email is not verified, or the sign-in does not grant borrower access.
+
+## Data and privacy
+
+What Fidus reads from QuickBooks or Xero, how long it is kept, what lenders receive and how to disconnect are in [Part D of the privacy policy](https://securelend.ai/legal/privacy). Disconnecting in Fidus deletes the stored tokens and clears the stored report snapshot.
+
+## Support
+
+[support@securelend.ai](mailto:support@securelend.ai)
+
+## Not tested
+
+- No tool was called for this check, and OAuth sign-in was not completed.
+- Tool wording follows the server's own descriptions and schemas, with titles and model/side-effect wording from the December 2026 update.
+- The lender-side server is a different product: [Lender MCP](/mcp/lender). The consumer comparison server is [Consumer marketplace MCP](/mcp/marketplace).
