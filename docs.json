@@ -22,7 +22,7 @@
       },
       {
         "group": "MCP",
-        "pages": ["mcp/lender", "mcp/marketplace"]
+        "pages": ["mcp/lender","mcp/fidus", "mcp/marketplace"]
       },
       {
         "group": "SDKs",
