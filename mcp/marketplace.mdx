@@ -7,130 +7,163 @@ This is not the underwriting server. Underwriting is the [Lender MCP](/mcp/lende
 
 **URL:** `https://mcp.securelend.ai/mcp`
 
-SecureLend, Inc. is a US (Delaware) company. This URL is a consumer marketplace. It compares loans, cards, and bank accounts, and it can submit a lending enquiry. It does not expose the 11 lender tools.
+SecureLend, Inc. is a US (Delaware) company. This server compares US loans, cards, and bank accounts, and it can send an enquiry to the lenders you choose. SecureLend is not a lender, and no tool approves a loan. It needs no sign-in, and it does not expose the lender tools.
 
-Checked on 15 October 2026. No tool was called.
+## Commission
 
-- `initialize` returned protocol `2025-03-26` and server info `securelend` version `1.0.0`.
-- `tools/list` without a bearer token returned the 20 tools below.
-- GET returned 404 and `{"error":"not_found"}`. A browser visit is not an MCP session.
+We earn a commission on some links and lenders. Business loan options that can pay us carry this line: "We may earn a commission if you choose this option." Commission does not affect the order of results. A referral link with no published rate is always listed last.
 
-18 of the 20 tools advertise `inputSchema` as `{ "type": "object", "additionalProperties": true }` with no `properties` and no `required` list. That set is the 6 loan comparisons, the 5 banking, card, and savings comparisons, the 3 calculators, and `display_offer_form`, `track_offer_status`, `display_upload_documents_form`, and `submit_documents`. Only `get_offer` and `get_multiple_offers` publish `properties`. Both require `applicant` and set `additionalProperties` to `true`.
+## What tools send or change
 
-The published TypeScript client is [SDK overview](/sdk/overview). Its types are stricter than those live schemas, and `getOffer` uses different field names. No marketplace tool was called.
+- **`create_lender_enquiry` and `create_multiple_lender_enquiries`** save the applicant's name, email, optional phone, and loan details. After `confirmed: true`, they email those details to the selected lenders we hold a contact for, and email the applicant a confirmation. A call without `confirmed: true` saves a draft and emails nobody.
+- **`track_offer_status`, `display_upload_documents_form`, `upload_offer_documents`, and `accept_offer`** return a link. They read, send, and change nothing themselves.
+- **Every other tool** only reads or calculates, and saves nothing.
 
-There is no public price. [Start a 7-day trial](https://securelend.ai/login?trial=1) or [talk to us](https://securelend.ai/contact).
+No tool looks up a person by email, deletes anything, signs anything, changes who has access, or moves money.
+
+## The enquiry page
+
+The four link tools take only the enquiry `id` and return `https://app.securelend.ai/apply/enquiry/<id>`. The answer is the same whether or not the id exists.
+
+1. The applicant enters the email used on the enquiry.
+2. We email a 6-digit code to that address. It works for 10 minutes. Five wrong codes lock the enquiry for 15 minutes.
+3. The page then stays open for two hours. The applicant can see each lender's answer, upload documents for the lender, connect a bank or accounting provider if the lender set one up, or accept one lender's approved terms.
+
+Accepting withdraws the other lenders. It is not a credit decision, not a signature, and not a wire. Enter the code on the page only, never in a chat.
 
 ## Tools
 
-Each line is the server `description` from `tools/list`. The anchor ids match older links into the retired tools page.
+The server lists 21 tools.
 
 ### compare_personal_loans
 
 <a id="compare-personal-loans"></a>
 
-Search and compare personal loan offers from multiple lenders based on amount, purpose, and credit score.
+Compares personal loan options. Optional: loan amount, credit score, US state.
 
 ### compare_business_loans
 
 <a id="compare-business-loans"></a>
 
-Find and compare business loans based on amount, industry, revenue, and purpose.
+Compares business loan options. Optional: loan amount, industry, annual revenue, US state.
 
 ### compare_personal_mortgages
 
 <a id="compare-personal-mortgages"></a>
 
-Compare residential mortgage products and rates based on property value, loan amount, and credit score.
+Compares residential mortgage products and rates by property value, loan amount, and credit score.
 
 ### compare_business_mortgages
 
 <a id="compare-business-mortgages"></a>
 
-Compare commercial real estate financing options for business properties.
+Compares commercial real estate financing for business properties.
 
 ### compare_car_loans
 
 <a id="compare-car-loans"></a>
 
-Find the best auto loan rates for new or used vehicles based on credit score and loan amount.
+Compares auto loans. Optional: loan amount, credit score, US state, and whether the vehicle is new.
 
 ### compare_student_loans
 
 <a id="compare-student-loans"></a>
 
-Compare student loan options and refinancing rates based on degree type and amount.
+Compares student loans. Optional: loan amount, credit score, US state.
 
 ### compare_business_credit_cards
 
 <a id="compare-business-credit-cards"></a>
 
-Find business credit cards matching criteria like rewards type, annual fee, and credit score.
+Lists business credit cards. No inputs.
 
 ### compare_personal_credit_cards
 
 <a id="compare-personal-credit-cards"></a>
 
-Compare personal credit card offers with rewards, cash back, and travel benefits.
+Lists personal credit cards. No inputs.
 
 ### compare_business_banking
 
 <a id="compare-business-banking"></a>
 
-Compare business checking accounts, features, fees, and transaction limits.
+Lists business checking accounts. Optional: `maxResults`.
 
 ### compare_personal_banking
 
 <a id="compare-personal-banking"></a>
 
-Find the best personal checking accounts with desired features and benefits.
+Lists personal checking accounts. No inputs.
 
 ### compare_savings_accounts
 
 <a id="compare-savings-accounts"></a>
 
-Compare high-yield savings account rates and minimum balance requirements.
+Lists savings accounts. No inputs.
 
 ### calculate_loan_payment
 
 <a id="calculate-loan-payment"></a>
 
-Calculate monthly loan payments with principal, interest, and total cost breakdown.
+Calculates the monthly payment, principal, interest, and total cost.
 
 ### calculate_mortgage_payment
 
 <a id="calculate-mortgage-payment"></a>
 
-Calculate PITI mortgage payments including property taxes and insurance.
+Calculates a mortgage payment including property taxes and insurance.
 
 ### compare_lease_vs_purchase
 
 <a id="compare-lease-vs-purchase"></a>
 
-Compare total costs of leasing versus buying a vehicle over time.
-
-### get_offer
-
-Create and submit a user-confirmed lending enquiry to one selected lender and return the created application record and next-step details. Collect the applicant's first name, last name, and email before submitting. Phone is optional.
-
-### get_multiple_offers
-
-Create and submit a user-confirmed lending enquiry to multiple selected lenders and return the created application record and routing details. Collect the applicant's first name, last name, and email before submitting. Phone is optional.
+Compares the total cost of leasing and buying a vehicle from the figures you give. Needs the purchase price, the monthly lease payment, and the lease term.
 
 ### display_offer_form
 
-Retrieve a cached offer and show a pre-filled enquiry review form before user confirmation.
+<a id="display-offer-form"></a>
+
+Shows one offer in a pre-filled review form. Nothing is saved or sent.
+
+### create_lender_enquiry
+
+<a id="create-lender-enquiry"></a>
+<a id="get-offer"></a>
+
+Sends a confirmed enquiry to one lender. See [what tools send or change](#what-tools-send-or-change).
+
+### create_multiple_lender_enquiries
+
+<a id="create-multiple-lender-enquiries"></a>
+<a id="get-multiple-offers"></a>
+
+Sends a confirmed enquiry to several lenders. See [what tools send or change](#what-tools-send-or-change).
 
 ### track_offer_status
 
-Retrieve the status of previously submitted SecureLend enquiries by application ID or applicant email.
+<a id="track-offer-status"></a>
+
+Returns a link to the enquiry page, where the applicant checks the status.
 
 ### display_upload_documents_form
 
-Display a form that lets users upload supporting documents for an existing application.
+<a id="display-upload-documents-form"></a>
 
-### submit_documents
+Returns a link to the enquiry page, where the applicant uploads documents.
 
-Generate a presigned upload URL and create document metadata for an application in SecureLend storage.
+### upload_offer_documents
 
-`get_offer`, `get_multiple_offers`, and `submit_documents` describe writes. They were not called.
+<a id="upload-offer-documents"></a>
+<a id="submit-documents"></a>
+
+Returns the same link. Files are uploaded on the page, not in chat.
+
+### accept_offer
+
+<a id="accept-offer"></a>
+
+Returns a link to the enquiry page, where the applicant can accept approved terms.
+
+## Published SDK
+
+`@securelend/sdk` on npm still uses the earlier names `getOffer`, `getMultipleOffers`, and `submitDocuments`. Those tools are now `create_lender_enquiry`, `create_multiple_lender_enquiries`, and `upload_offer_documents`. See [SDK overview](/sdk/overview).
